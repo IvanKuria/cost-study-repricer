@@ -95,7 +95,7 @@ export function Select({ value, onChange, options, className, placeholder, id, '
   for (const o of options) { const g = groups.get(o.group) ?? []; g.push(o); groups.set(o.group, g); }
   return (
     <ShadSelect value={value} onValueChange={onChange} disabled={disabled}>
-      <SelectTrigger id={id} aria-label={ariaLabel} className={cn('h-10 w-full rounded-[var(--radius-ctl)] border-line-strong bg-ground px-3 text-[15px] data-[size=default]:h-10 focus-visible:border-accent focus-visible:ring-accent/25', className)}>
+      <SelectTrigger id={id} aria-label={ariaLabel} className={cn('h-auto min-h-10 w-full rounded-[var(--radius-ctl)] border-line-strong bg-ground px-3 text-[15px] text-left whitespace-normal leading-snug data-[size=default]:h-auto *:data-[slot=select-value]:line-clamp-none focus-visible:border-accent focus-visible:ring-accent/25', className)}>
         <SelectValue placeholder={placeholder} />
       </SelectTrigger>
       <SelectContent className="max-h-[420px]">
@@ -124,8 +124,9 @@ export function EditedMark({ className }: { className?: string }) {
 }
 
 /** Whole dollars with a real minus sign, the way the study tables print them (no dollar sign inside a table). */
-export const num0 = (n: number) => `${n < 0 ? '−' : ''}${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
-export const money = (n: number) => `${n < 0 ? '−' : ''}$${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
+// The sign follows the rounded figure, so -0.4 reads 0, never "−0".
+export const num0 = (n: number) => `${Math.round(n) < 0 ? '−' : ''}${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
+export const money = (n: number) => `${Math.round(n) < 0 ? '−' : ''}$${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
 export const pct = (n: number, digits = 1) => `${(n * 100).toLocaleString('en-US', { maximumFractionDigits: digits })}%`;
 export const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 export const periodLabel = (p: string) => { const [y, m] = p.split('-'); return `${MONTHS[Number(m) - 1] ?? m} ${y}`; };

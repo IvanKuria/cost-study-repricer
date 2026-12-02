@@ -19,8 +19,13 @@ import { WageInput } from '@/screens/LaborEdit';
 import { YourChanges } from '@/screens/YourChanges';
 import { userChanges, type UserChange } from '@/lib/exportChanges';
 import { studyContentsOf } from '@/lib/studyContentsOf';
+import { saleUnit, unitLabel } from '@/lib/units';
 
 const RATE_SERIES = 'kcfed.operatingRate';
+const NO_EDITS: Record<string, number> = {};
+type EditsUpdate = Record<string, number> | ((o: Record<string, number>) => Record<string, number>);
+/** An edits map for the hash: absent when empty, so a link without edits stays as short as before. */
+const nonEmpty = (o: Record<string, number>) => Object.keys(o).length ? o : undefined;
 
 /** Months every monthly series covers, newest first, from 2010 on. */
 export function commonPeriods(series: Series[]): string[] {
@@ -42,13 +47,19 @@ export default function App() {
   const picks = useMemo(() => studyPicks(), []);
   // A plain link opens with no crop chosen, so the visitor picks one (Adauto, 2026-11-18); a shared link restores its own.
   const [hash, setHash] = useState<HashState>(() => window.location.hash ? parseHash(window.location.hash) : DEFAULT_HASH);
-  const [layout, setLayout] = useState<'establishment' | 'production'>('establishment');
   const [filter, setFilter] = useState<ContentsFilter>('any');
-  const [price, setPrice] = useState<number | null>(null);
   const series: Series[] = SERIES;
   const [study, setStudy] = useState<ParsedStudy | null>(null);
-  const [overrides, setOverrides] = useState<Record<string, number>>({});
-  const [factorOverrides, setFactorOverrides] = useState<Record<string, number>>({});
+  // The table shown, typed costs, typed factors and the establishment-only sale price live in the hash with the other
+  // edits, so a shared link reopens exactly what its sender saw.
+  const layout: 'establishment' | 'production' = hash.table === 'production' ? 'production' : 'establishment';
+  const setLayout = (l: 'establishment' | 'production') => setHash(h => ({ ...h, table: l === 'production' ? 'production' : undefined }));
+  const price = hash.sale ?? null;
+  const setPrice = (v: number | null) => setHash(h => ({ ...h, sale: v ?? undefined }));
+  const overrides = hash.costs ?? NO_EDITS;
+  const factorOverrides = hash.factors ?? NO_EDITS;
+  const setOverrides = (u: EditsUpdate) => setHash(h => ({ ...h, costs: nonEmpty(typeof u === 'function' ? u(h.costs ?? {}) : u) }));
+  const setFactorOverrides = (u: EditsUpdate) => setHash(h => ({ ...h, factors: nonEmpty(typeof u === 'function' ? u(h.factors ?? {}) : u) }));
   const [view, setView] = useState<View>('today');
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -57,9 +68,9 @@ export default function App() {
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
-  useEffect(() => { const next = serializeHash(hash); if (next !== window.location.hash) history.replaceState(null, '', next || window.location.pathname); }, [hash]);
+  // Edits belong to the study: choosing another study clears them (Controls below), and a pasted link brings its own.
   useEffect(() => {
-    setOverrides({}); setFactorOverrides({}); setPrice(null); setLoadError(null); setStudy(null);
+    setLoadError(null); setStudy(null);
     if (!hash.study) { setStudy(null); return; }
     let live = true;
     loadStudy(hash.study).then(s => { if (live) setStudy(s); }).catch(e => { if (live) setLoadError(String(e)); });
@@ -104,6 +115,11 @@ export default function App() {
   // A filter of one kind fixes the table to that kind; "All" leaves the choice to the layout buttons.
   const wanted = filter === 'any' ? layout : filter;
   const shownLayout: 'establishment' | 'production' = !contents ? wanted : wanted === 'production' ? (contents.p ? 'production' : 'establishment') : (contents.e ? 'establishment' : 'production');
+  // The link names the table actually shown, including one the study filter fixed.
+  useEffect(() => {
+    const next = serializeHash({ ...hash, table: shownLayout === 'production' ? 'production' : undefined });
+    if (next !== window.location.hash) history.replaceState(null, '', next || window.location.pathname);
+  }, [hash, shownLayout]);
   const settings: RepriceSettings | null = target ? {
     layout: shownLayout, factorOverrides,  pricePerUnit: price, targetPeriod: target, referenceMonth: 6, interestRate: hash.rate ?? rateInfo?.rate ?? null, capitalRecoveryRate: hash.crRate, overrides: allOverrides, mapping: DEFAULT_MAPPING, cropPrices: CROP_PRICES,
   } : null;
@@ -117,15 +133,17 @@ export default function App() {
   const usedSeries = new Set(table?.rows.flatMap(r => Object.values(r.cells).flatMap(c => c.seriesId?.split('+') ?? [])) ?? []);
   // "Your price" above the table edits the same stored price as the table: the establishment yield row's sale price, or in
   // mature production the main return line's price (the first line when no line is shared with the establishment years).
+  // The unit the establishment sale price is per, shared by "Your price" and the yield row's price.
+  const estUnit = table?.yieldRow ? saleUnit(table.yieldRow.label, mainLine >= 0 ? study?.assumptions.returns[mainLine]?.unit : null) : 'unit';
   const priceLine = table?.layout === 'production' ? table.rows.find(r => r.returnLine && r.id === `ret-${sharedKey ? mainLine : 0}`) : undefined;
   const yourPrice: YourPriceProps | null = !table ? null : table.layout === 'establishment'
     ? table.yieldRow && defaultPrice !== null ? {
       value: priceEdit ?? defaultPrice, original: studyPrice, base: defaultPrice, edited: priceEdit !== null, usda: usdaSale, onChange: changePrice,
-      unit: table.yieldRow.label.match(/@\s*\$[\d,.]+\s*(?:\/|per\s+)\s*([A-Za-z]+)/i)?.[1] ?? 'unit',
+      unit: estUnit,
       where: `Same price as the yield row's sale price below${sharedKey ? ' and the main return line in mature production' : ''}.`,
     } : null
     : priceLine?.returnLine && priceLine.returnLine.price.original != null ? (d => ({
-      value: d.price.current, original: d.price.original, base: d.default, edited: d.price.edited, usda: d.published, unit: d.unit,
+      value: d.price.current, original: d.price.original, base: d.default, edited: d.price.edited, usda: d.published, unit: unitLabel(d.unit) ?? 'unit',
       onChange: sharedKey ? changePrice : (v: number | null) => changeReturn(`${priceLine.id}:price`, v),
       where: `Same price as the "${priceLine.label}" return line below${sharedKey && study?.establishment?.table?.yieldRow ? ' and the sale price for the establishment years' : ''}.`,
     }))(priceLine.returnLine) : null;
@@ -219,7 +237,7 @@ export default function App() {
           <Card className="p-5">
             <Controls
               value={{ crop: hash.crop, study: hash.study, target, rate: hash.rate, crRate: hash.crRate, acres: hash.acres }}
-              onChange={v => setHash(h => ({ ...DEFAULT_HASH, ...v, returns: v.study === h.study ? h.returns : {} }))}
+              onChange={v => setHash(h => ({ ...DEFAULT_HASH, ...v, table: h.table, ...(v.study === h.study ? { returns: h.returns, costs: h.costs, factors: h.factors, sale: h.sale } : {}) }))}
               picks={picks} periods={periods} rateDefault={rateInfo?.rate ?? null} rateSource={rateSource} crRateDefault={crRateDefault} crRateSource={crRateSource}
               filter={filter} onFilterChange={f => { setFilter(f); if (f !== 'any' && f !== shownLayout) { setOverrides({}); setFactorOverrides({}); } }}
             />
@@ -250,7 +268,7 @@ export default function App() {
                 </div>
                 <StudyTable key={`${table.studyId}-${table.layout}`} table={table} study={pick} series={series} view={view}
                   salePrice={table.layout === 'establishment' && table.yieldRow && defaultPrice !== null ? {
-                    value: priceEdit ?? defaultPrice, edited: priceEdit !== null, usda: usdaSale, studyPrice, shared: !!sharedKey,
+                    value: priceEdit ?? defaultPrice, edited: priceEdit !== null, usda: usdaSale, studyPrice, shared: !!sharedKey, unit: estUnit,
                     onChange: changePrice,
                     reset: priceEdit !== null ? { label: `Use ${usdaSale ? 'USDA' : 'study'} price (${money2(defaultPrice)})`, value: null } : null,
                     toStudy: usdaSale && studyPrice != null && priceEdit !== studyPrice ? { label: `Use study price (${money2(studyPrice)})`, value: studyPrice } : null,

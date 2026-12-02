@@ -9,20 +9,21 @@ import { LaborEdit } from './LaborEdit';
 import { cn } from '@/lib/utils';
 import { EDITED, EditedMark } from '@/ui';
 import { TableKey } from './TableKey';
+import { unitLabel } from '@/lib/units';
 
 export type View = 'today' | 'study' | 'both';
 
 /** A whole-dollar figure with a quiet $ in front: "-$1,234" with only the $ in ash, so the digits stay a tabular column. */
 export function Dollars({ n, className }: { n: number | null | undefined; className?: string }) {
   if (n == null || !Number.isFinite(n)) return null;
-  return <span className={cn('tnum whitespace-nowrap', className)}>{n < 0 && '-'}<span className="text-ink-3 font-normal mr-px">$</span>{fmt(Math.abs(n))}</span>;
+  return <span className={cn('tnum whitespace-nowrap', className)}>{Math.round(n) < 0 && '-'}<span className="text-ink-3 font-normal mr-px">$</span>{fmt(Math.abs(n))}</span>;
 }
 
 function CellValue({ cell, view, series }: { cell: RepricedCell | undefined; view: View; series: Series[] }) {
   if (!cell) return <span />;
   const main = view === 'study' ? cell.original : cell.repriced;
   if (main === null) return <span className="text-ink-3" title="No amount listed for this year in the study">—</span>;
-  const neg = (main ?? 0) < 0;
+  const neg = Math.round(main ?? 0) < 0;
   const edited = cell.overridden && view !== 'study';
   const body = (
     <span className={cn('inline-flex flex-col items-end', neg && 'text-loss')}>
@@ -57,8 +58,8 @@ function YourCost({ row, col, overrideKey, view, onOverride }: { row: RepricedRo
   const [text, setText] = useState<string | null>(null);
   const [start, setStart] = useState('');
   if (!cell) return null;
-  const neg = (cell.repriced ?? 0) < 0;
-  const what = row.kind === 'returns' ? 'income' : 'cost';
+  const neg = Math.round(cell.repriced ?? 0) < 0;
+  const what =row.kind === 'returns' ? 'income' : 'cost';
   return (
     <span className="inline-flex flex-col items-end">
       <span className="inline-flex items-center gap-1">
@@ -101,13 +102,16 @@ export function LineInput({ id, label, value, original, base, edited, money, dol
   const show = (n: number | null) => n == null ? '' : n.toLocaleString('en-US', money ? { minimumFractionDigits: 2, maximumFractionDigits: 4 } : { maximumFractionDigits: 4 });
   const reset = base ?? original;
   const cur = money ? '$' : '';
+  const shown = text ?? show(value);
   return (
     <span className="inline-flex items-center gap-1">
       {edited && <EditedMark />}
-      <span className={cn('inline-flex h-11 md:h-[22px] items-center rounded border transition-[border-color,background-color,box-shadow] duration-150 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/25', dollar ? 'w-[88px]' : 'w-[80px]', edited ? EDITED : 'border-line bg-ground hover:border-line-strong')}>
+      {/* The box keeps its width and grows for a longer figure ("12,155.7789"), so a price is never cut off. */}
+      <span className={cn('inline-flex h-11 md:h-[22px] items-center rounded border transition-[border-color,background-color,box-shadow] duration-150 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/25', dollar ? 'min-w-[88px]' : 'min-w-[80px]', edited ? EDITED : 'border-line bg-ground hover:border-line-strong')}>
         {dollar && <span aria-hidden className="pl-1.5 text-[12px] font-normal text-ink-3">$</span>}
         <input id={id} aria-label={`${label}${edited ? ' (edited)' : ''}`} inputMode="decimal"
-          className="h-full w-full min-w-0 bg-transparent px-1.5 text-right tnum text-[16px] md:text-[13px] outline-none"
+          style={{ width: `calc(${Math.max(shown.length, 1)}ch + 0.75rem + 2px)` }}
+          className="h-full flex-1 min-w-0 bg-transparent px-1.5 text-right tnum text-[16px] md:text-[13px] outline-none"
           title={[original == null ? 'The study prints no figure here.' : `Study: ${cur}${show(original)}`, base != null && base !== original ? `USDA-adjusted: ${cur}${show(base)}` : ''].filter(Boolean).join('. ')}
           value={text ?? show(value)}
           onFocus={e => { setText(value == null ? '' : String(value)); { const el = e.target; requestAnimationFrame(() => { if (document.activeElement === el) el.select(); }); } }}
@@ -152,11 +156,11 @@ function ReturnLineDetail({ row, view, onOverride }: { row: RepricedRow; view: V
       {editable
         ? <LineInput id={`edit-${row.id}-quantity`} label={`Quantity for ${row.label}, ${d.unit}`} value={q} original={d.quantity.original} edited={d.quantity.edited} onChange={v => onOverride(`${row.id}:quantity`, v)} />
         : <span className="tnum">{num(q)}</span>}
-      <span>{d.unit} at</span>
+      <span>{unitLabel(d.unit)} at</span>
       {editable
         ? <LineInput id={`edit-${row.id}-price`} label={`Price per ${d.unit} for ${row.label}`} value={p} original={d.price.original} base={d.default} edited={d.price.edited} money dollar onChange={v => onOverride(`${row.id}:price`, v)} />
         : <span className="tnum"><span className="text-ink-3">$</span>{p == null ? '' : p.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}</span>}
-      <span>per {d.unit}</span>
+      <span>per {unitLabel(d.unit)}</span>
       {view !== 'study' && usesUsda(d) && <span className="whitespace-nowrap rounded border border-line px-1 text-[11px] text-ink-3" title={d.published!.seriesId}>USDA {d.published!.year}</span>}
       {view === 'both' && (d.quantity.edited || d.price.edited || usesUsda(d)) && <span className="text-ink-3">(study: {num(d.quantity.original)} at ${d.price.original?.toFixed(2)})</span>}
       {d.main && <span className="text-ink-3">Main crop line; its price is also the sale price for the establishment years.</span>}
@@ -167,6 +171,8 @@ function ReturnLineDetail({ row, view, onOverride }: { row: RepricedRow; view: V
 /** The establishment sale price, edited in the yield row the way a production return line's price is. */
 export interface SalePriceProps {
   value: number; edited: boolean; usda: PublishedPrice | null; studyPrice: number | null; shared: boolean;
+  /** what the price is per: "lb", "ton" (lib/units saleUnit) */
+  unit: string;
   onChange: (value: number | null) => void;
   reset: { label: string; value: null } | null;
   toStudy: { label: string; value: number } | null;
@@ -175,7 +181,7 @@ export interface SalePriceProps {
 /** "Meat Pounds Per Acre" with the price per unit as an input, in the yield row's label cell. */
 function YieldPrice({ label, sale }: { label: string; sale: SalePriceProps }) {
   const m = label.match(/^(.*?)\s*@\s*\$[\d,.]+\s*(?:\/|per\s+)\s*([A-Za-z]+)/i);
-  const unit = m?.[2] ?? 'unit';
+  const unit = sale.unit;
   const usda = !sale.edited ? sale.usda : null;
   return <>
     {m?.[1] ?? label}

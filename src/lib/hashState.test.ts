@@ -40,4 +40,38 @@ describe('hash state', () => {
     expect(parseHash(h)).toEqual(s);
     expect(parseHash('#ret-0.machineHours=1&op-1.machineHrs=1').returns).toEqual({});
   });
+
+  it('round-trips the table shown, typed costs, typed factors and the sale price, so a link reopens every edit', () => {
+    const s = {
+      crop: 'almonds', study: 'a', target: '2026-07', rate: null, crRate: 0.06, acres: 120, table: 'production' as const,
+      returns: { 'ret-0:price': 3.1 },
+      costs: { 'op-0:labor': 1234, 'op-12:total': 88.5, 'oh-3:total': 40, 'interest:total': 0, 'income:y2': -150 },
+      factors: { 'op-4:labor': 1.5, 'e-2:y1': 0.98 },
+      sale: 1.75,
+    };
+    const h = serializeHash(s);
+    expect(h).toContain('table=production');
+    expect(h).toContain('c.op-0.labor=1234');
+    expect(h).toContain('c.income.y2=-150');
+    expect(h).toContain('f.op-4.labor=1.5');
+    expect(h).toContain('sale=1.75');
+    expect(parseHash(h)).toEqual(s);
+    // compact: one short parameter per edit
+    expect(h.length).toBeLessThan(260);
+  });
+
+  it('parses links made before costs, factors and the table were in them exactly as before', () => {
+    const old = '#crop=almonds&study=a&target=2026-07&rate=7.51&acres=40&op-3.laborHours=1.5&ret-0.price=1.75';
+    expect(parseHash(old)).toEqual({ crop: 'almonds', study: 'a', target: '2026-07', rate: 0.0751, crRate: null, acres: 40, returns: { 'ret-0:price': 1.75, 'op-3:laborHours': 1.5 } });
+    expect(serializeHash(parseHash(old))).toBe(old);
+  });
+
+  it('drops bad typed edits: unknown prefixes, malformed keys, non-numbers and negative factors', () => {
+    const p = parseHash('#study=a&c.op-1.labor=abc&x.op-1.labor=5&c.op-1=5&c.Op-1.labor=5&f.op-1.labor=-2&c.op-1.labor.extra=1&sale=-3&sale=x&table=other');
+    expect(p.costs).toBeUndefined();
+    expect(p.factors).toBeUndefined();
+    expect(p.sale).toBeUndefined();
+    expect(p.table).toBeUndefined();
+    expect(serializeHash(p)).toBe('#study=a');
+  });
 });

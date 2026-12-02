@@ -14,7 +14,7 @@ function Figure({ label, p, acres }: { label: string; p: Pair; acres: number }) 
   return (
     <div className="min-w-0">
       <div className="text-[13px] text-ink-2">{label}</div>
-      <div className="tnum leading-tight"><span className="text-[14px] text-ink-3">{m(p.original)} →</span> <span className={cn('text-[22px] font-semibold', (p.repriced ?? 0) < 0 && 'text-loss')}>{m(p.repriced)}</span></div>
+      <div className="tnum leading-tight"><span className="text-[14px] text-ink-3">{m(p.original)} →</span> <span className={cn('text-[22px] font-semibold', Math.round(p.repriced ?? 0) < 0 && 'text-loss')}>{m(p.repriced)}</span></div>
       {acres !== 1 && <div className="text-[12px] text-ink-3 tnum">{acres.toLocaleString('en-US')} acres: {p.original == null ? '—' : money(p.original * acres)} → {p.repriced == null ? '—' : money(p.repriced * acres)}</div>}
     </div>
   );

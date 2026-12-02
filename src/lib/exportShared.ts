@@ -18,7 +18,7 @@ export interface ExportMeta {
 export const periodText = (p: string) => { const [y, m] = p.split('-'); return `${MONTHS[Number(m) - 1] ?? m} ${y}`; };
 
 /** Numbers the way the study prints them: whole dollars, commas, minus sign, blank for null. */
-export const fmt = (n: number | null | undefined) => n === null || n === undefined || !Number.isFinite(n) ? '' : `${n < 0 ? '-' : ''}${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
+export const fmt = (n: number | null | undefined) => n === null || n === undefined || !Number.isFinite(n) ? '' : `${Math.round(n) < 0 ? '-' : ''}${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
 export const fmtHrs = (n: number | null) => n === null || !Number.isFinite(n) || n === 0 ? '' : n.toLocaleString('en-US', { maximumFractionDigits: 2 });
 
 /** The value the lender sees for a row's cell: the override when present, else the repriced figure. */

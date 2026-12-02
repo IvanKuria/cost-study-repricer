@@ -118,11 +118,11 @@ export function userChanges(table: RepricedTable, study: ParsedStudy | null, e: 
 /** A change's figure in its unit: "$1,234", "$1.75", "1.084", "0.49 hrs", "7.51%". */
 export function changeValue(n: number | null, unit: ChangeUnit): string {
   if (n == null || !Number.isFinite(n)) return '—';
-  const neg = n < 0 ? '-' : '';
   const a = Math.abs(n);
+  // The sign follows the figure as shown, so a value that rounds to zero never reads "-$0".
   switch (unit) {
-    case 'money': return `${neg}$${Math.round(a).toLocaleString('en-US')}`;
-    case 'money2': return `${neg}$${a.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
+    case 'money': return `${Math.round(n) < 0 ? '-' : ''}$${Math.round(a).toLocaleString('en-US')}`;
+    case 'money2': return `${Number(n.toFixed(4)) < 0 ? '-' : ''}$${a.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
     case 'factor': return n.toFixed(3);
     case 'hours': return `${n.toLocaleString('en-US', { maximumFractionDigits: 3 })} hrs`;
     case 'percent': return `${(n * 100).toLocaleString('en-US', { maximumFractionDigits: 2 })}%`;
