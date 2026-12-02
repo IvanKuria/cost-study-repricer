@@ -6,6 +6,8 @@ import { SERIES, latestPeriod, periodKey, ratio, seriesById } from './series';
 import { crf } from './crf';
 import { publishedNote, publishedPrice, unitWord, type PriceLookup } from './cropPrices';
 import postHarvestCreditJson from './postHarvestCredit.json';
+import { interestPlan, scaledInterest, seasonInterest, seasonSpan, type InterestPlan } from './seasonInterest';
+import { atStatedRate, fromTaxes, insuranceSlip, slipMoney, slipNote, slipPct, type InsuranceSlip } from './insuranceSlip';
 
 /** Studies whose text says post-harvest operations are discounted back to the last harvest month with a negative interest charge,
  *  with the page and sentence (scripts/postHarvestCredit.py reads the study PDFs). */
@@ -244,10 +246,15 @@ function recalculatedCharge(r: EstablishmentRecalc): { value: number; note: stri
 
 /** Insurance or property tax on the establishment investment: rate x average value, or the study's per-acre amount scaled
  *  by the change in the basis when the rate is missing or does not reproduce it. The UC studies define average value as
- *  (new cost + salvage value) / 2; the establishment salvage is 0. */
-function recalculatedInvestmentCharge(r: EstablishmentRecalc, share: number, ratePct: number | null, what: string): { value: number; note: string } | null {
+ *  (new cost + salvage value) / 2; the establishment salvage is 0. Insurance the study charges at a tenth of its stated
+ *  rate (insuranceSlip.ts) is charged at the stated rate, `stated` set. */
+function recalculatedInvestmentCharge(r: EstablishmentRecalc, share: number, ratePct: number | null, what: string, slip: InsuranceSlip | null = null): { value: number; note: string; stated?: boolean } | null {
   const basis = Math.max(0, r.basis.repriced);
   const byRate = ratePct != null ? ratePct / 100 * r.basis.original / 2 : null;
+  if (slip && what === 'insurance' && ratePct === slip.statedPct && byRate != null && Math.abs(byRate / 10 - share) <= Math.max(0.6, share * 0.03)) {
+    const value = ratePct / 100 * basis / 2;
+    return { value, stated: true, note: slipNote(slip, share, value, `${pct(ratePct / 100)} x average value (${dollars(basis)} cost + $0 salvage) / 2; the cost is the ${r.basis.words}`) };
+  }
   if (ratePct != null && byRate != null && Math.abs(byRate - share) <= Math.max(1, share * 0.02)) {
     const value = ratePct / 100 * basis / 2;
     return { value, note: `Recalculated: ${pct(ratePct / 100)} ${what} x average value (${dollars(basis)} cost + $0 salvage) / 2 = ${dollars(value)}; the cost is the ${r.basis.words}.` };
@@ -257,7 +264,11 @@ function recalculatedInvestmentCharge(r: EstablishmentRecalc, share: number, rat
   return { value, note: `Recalculated: ${dollars(share)} study ${what} on establishment x (${dollars(basis)} ${r.basis.words} / ${dollars(r.basis.original)} in the study) = ${dollars(value)}.` };
 }
 
-const SECTION_LABEL: Record<OperationRow['category'], string> = { cultural: 'Cultural', harvest: 'Harvest', assessment: 'Assessment', postharvest: 'Postharvest', other: 'Other' };
+/** The property insurance and property taxes lines among a study's overhead lines (not liability, crop or payroll). */
+const INSURANCE_LINE = (d: string) => /insurance/i.test(d) && !/liability|crop|worker|health|auto|vehicle|umbrella|tax|rent/i.test(d);
+const TAX_LINE = (d: string) => /\btax/i.test(d) && !/payroll|income|sales|insurance|rent/i.test(d);
+
+const SECTION_LABEL: Record<OperationRow['category'], string> ={ cultural: 'Cultural', harvest: 'Harvest', assessment: 'Assessment', postharvest: 'Postharvest', other: 'Other' };
 const round = (n: number | null) => (n == null ? null : Math.round(n));
 
 /** Reference convention: June of the study year, even when its prose names another price month. */
@@ -302,27 +313,37 @@ const PROD_COLUMNS = [
   { key: 'custom', label: 'Custom/Rent' }, { key: 'total', label: 'Total Cost' },
 ];
 
-/** Interest on operating capital, the study's way: each month's cumulative cash operating cost carries the monthly rate through the last harvest month.
- *  Studies that say so (POST_HARVEST_CREDIT, with their page) then discount post-harvest operations back to the last harvest month with a negative
- *  charge: each month after harvest takes off the monthly rate x the operating cost still to come that year (almonds 2024 p.10 and its monthly table
- *  p.21: 79 through August, then -6 -5 -4 -1, printed 63). */
+/** How this study's interest is charged (seasonInterest.ts interestPlan), checked against its printed interest on its own operation rows. */
+export function studyInterestPlan(study: ParsedStudy): InterestPlan {
+  const c = study.costsPerAcre;
+  const printed = c.operatingInterest?.value ?? impliedInterest(study)?.value ?? null;
+  const rate = study.assumptions.operatingInterestRatePct?.value;
+  return interestPlan({ monthly: study.monthly, printedInterest: printed, yearlyRate: rate ? rate / 100 : null,
+    operating: c.operations.reduce((s, o) => s + (o.totalCost ?? 0), 0), postHarvestCredit: !!POST_HARVEST_CREDIT[study.source.id] });
+}
+
+/** Interest on operating capital, the study's way (seasonInterest.ts): each month's cumulative cash operating cost carries the monthly rate, in the
+ *  monthly table's own column order (OCT..APR for lettuce, AUG..OCT of the next year for strawberries), through the last month the study charges.
+ *  Studies that say so (POST_HARVEST_CREDIT, with their page) then discount post-harvest operations back to that month with a negative charge: each
+ *  month after it takes off the monthly rate x the operating cost still to come (almonds 2024 p.10 and its monthly table p.21: 79 through August,
+ *  then -6 -5 -4 -1, printed 63). Where that does not reproduce the study's printed interest at its own rate and costs (studyInterestPlan), the
+ *  printed interest is scaled by the rate and the operating cost instead, and the note says why. */
 export function operatingInterest(study: ParsedStudy, operatingExInterest: number, yearlyRate: number): { value: number; note: string } | null {
+  const plan = studyInterestPlan(study);
+  const studyRate = study.assumptions.operatingInterestRatePct?.value ?? null;
+  if (plan.scaled) {
+    const value = scaledInterest(plan.scaled, operatingExInterest, yearlyRate);
+    return { value, note: `The study's ${plan.scaled.interest} scaled by the rate ratio (${(yearlyRate * 100).toFixed(2)} over ${studyRate ?? '?'} percent) and by repriced over original operating cost: ${plan.scaled.why}.` };
+  }
   const m = study.monthly;
-  const weights = m?.operatingPerAcre ?? m?.cashCostsPerAcre;
-  if (!m || !weights || weights.length !== 12) return null;
-  const total = weights.reduce((a, b) => a + Math.max(0, b), 0);
-  if (total <= 0) return null;
-  const lastHarvest = m.harvestMonths.lastIndexOf(true);
-  const end = lastHarvest >= 0 ? lastHarvest : 11;
-  const month = (i: number) => operatingExInterest * Math.max(0, weights[i]) / total;
-  let cum = 0, interest = 0;
-  for (let i = 0; i <= end; i++) { cum += month(i); interest += cum * yearlyRate / 12; }
+  const season = plan.season;
   const stated = POST_HARVEST_CREDIT[study.source.id];
-  let credit = 0;
-  if (stated) for (let i = end + 1; i < 12; i++) { let rest = 0; for (let j = i; j < 12; j++) rest += month(j); credit += rest * yearlyRate / 12; }
-  const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  const creditNote = credit > 0 ? ` Post-harvest operations are discounted back to ${MONTHS[end]} with a negative interest charge of ${credit.toFixed(2)}, as the study states (page ${stated!.page}).` : '';
-  return { value: interest - credit, note: `Recomputed monthly on repriced operating costs through ${MONTHS[end]} at ${(yearlyRate * 100).toFixed(2)} percent a year, following the study's monthly table (page ${m.page}).${creditNote}` };
+  const r = season && seasonInterest(season, operatingExInterest, yearlyRate, !!stated);
+  if (!m || !season || !r) return null;
+  const { from, through } = seasonSpan(season);
+  const why = season.basis === 'interest row' ? `, the last month the study's monthly table charges interest` : season.basis === 'harvest' ? ', the last harvest month' : '';
+  const creditNote = r.credit > 0 ? ` Post-harvest operations are discounted back to ${through} with a negative interest charge of ${r.credit.toFixed(2)}, as the study states (page ${stated!.page}).` : '';
+  return { value: r.value, note: `Recomputed monthly on repriced operating costs from ${from} through ${through}${why}, at ${(yearlyRate * 100).toFixed(2)} percent a year, following the study's monthly table (page ${m.page}).${creditNote}` };
 }
 
 export function repriceStudy(study: ParsedStudy, settingsIn: Partial<RepriceSettings> = {}, series: Series[] = SERIES): RepricedTable {
@@ -529,10 +550,20 @@ function productionLayout(study: ParsedStudy, settings: RepriceSettings, ref: st
     { what: 'insurance', label: 'Property insurance', share: ic.insurance, ratePct: ic.insuranceRatePct, line: pickLine(d => /insurance/i.test(d) && !/liability|crop|worker|health|auto|vehicle|umbrella/i.test(d)) },
     { what: 'property tax', label: 'Property taxes', share: ic.taxes, ratePct: ic.taxRatePct, line: pickLine(d => /\btax/i.test(d) && !/payroll|income|sales/i.test(d)) },
   ]).filter(x => x.share > 0) : [];
+  // A line of insurance alone and one of property taxes alone (a combined "Taxes & Insurance" line cannot be checked).
+  const insLine = pickLine(INSURANCE_LINE), taxLine = pickLine(TAX_LINE);
+  // Property insurance printed at a tenth of the stated rate is charged at the stated rate (insuranceSlip.ts): the printed
+  // line stays the original, the property taxes beside it confirm the tenth and give the amount at the stated rate.
+  const slip = settings.statedInsurance === false ? null : insuranceSlip(study);
+  const stated: NonNullable<RepricedTable['statedInsurance']>['cells'] = [];
+  const lineAtStated = slip && insLine >= 0 ? atStatedRate(slip, items[insLine].value, taxLine >= 0 ? items[taxLine].value : null) : null;
+  if (slip && insLine >= 0 && !lineAtStated) notes.push(`Property insurance: the study's tables charge ${slipPct(slip.chargedPct)} percent of average value where its text states ${slipPct(slip.statedPct)} percent (page ${slip.page}), but its printed ${dollars(items[insLine].value)} could not be checked against property taxes printed beside it, so it is kept as printed.`);
   const estShareRow = (id: string, label: string, x: typeof shares[number]): RepricedRow | null => {
-    const calc = recalculatedInvestmentCharge(recalc!, x.share, x.ratePct, x.what);
+    const calc = recalculatedInvestmentCharge(recalc!, x.share, x.ratePct, x.what, slip);
     if (!calc) return null;
-    return recalcRow({ id, label, kind: 'overheadItem', section: 'Cash overhead', timeHrs: null, cells: {}, page: ic!.page, quote: ic!.quote }, x.share, calc);
+    const row = recalcRow({ id, label, kind: 'overheadItem', section: 'Cash overhead', timeHrs: null, cells: {}, page: ic!.page, quote: ic!.quote }, x.share, calc);
+    if (calc.stated) { row.cells.total.statedInsurance = true; stated.push({ rowId: id, column: 'total', printed: x.share, stated: calc.value }); }
+    return row;
   };
   const ohRows: RepricedRow[] = items.flatMap((it, i) => {
     const x = shares.find(s => s.line === i && it.value >= s.share - 0.5);
@@ -543,6 +574,18 @@ function productionLayout(study: ParsedStudy, settings: RepriceSettings, ref: st
     const est = x ? estShareRow(`oh-${i}-establishment`, `${it.description}, establishment share`, x) : null;
     if (x && !est) { row.label = it.description; row.sourceNote = null; row.cells = { total: cellFrom(it.value, ohCls, F(ohCls)) }; applyOverride(row, 'total', settings); }
     if (est) x!.line = -2; // handled
+    if (i === insLine && lineAtStated) {
+      // With an establishment share split out, this row is the rest of the line: the line at the stated rate less the
+      // establishment share at the stated rate (ten times its printed tenth).
+      const estShare = est ? (est.cells.total.statedInsurance ? x!.share * 10 : x!.share) : 0;
+      const printed = est ? rest : it.value, value = lineAtStated.value - estShare;
+      const note = slipNote(slip!, printed, value, `${fromTaxes(slip!, lineAtStated, it.value)}${est ? `, less the establishment share of ${slipMoney(estShare)}` : ''}; repriced with the CPI`);
+      row.cells = { total: { ...cellFrom(value, ohCls, F(ohCls)), original: printed, note, statedInsurance: true } };
+      row.sourceNote = note;
+      notes.push(`${row.label}: ${note}`);
+      stated.push({ rowId: row.id, column: 'total', printed, stated: value });
+      applyOverride(row, 'total', settings);
+    }
     return est ? [row, est] : [row];
   });
   const cashOhOrig = study.costsPerAcre.cashOverheadTotal?.value ?? ohRows.reduce((s, r) => s + (r.cells.total.original ?? 0), 0);
@@ -551,7 +594,7 @@ function productionLayout(study: ParsedStudy, settings: RepriceSettings, ref: st
   const unmatched = shares.filter(x => x.line !== -2);
   if (unmatched.length) {
     const need = unmatched.reduce((s, x) => s + x.share, 0);
-    const fits = cashOhOrig - itemsOrig >= need - 0.5 && unmatched.every(x => recalculatedInvestmentCharge(recalc!, x.share, x.ratePct, x.what));
+    const fits = cashOhOrig - itemsOrig >= need - 0.5 && unmatched.every(x => recalculatedInvestmentCharge(recalc!, x.share, x.ratePct, x.what, slip));
     if (fits) { unmatched.forEach((x, k) => ohRows.push(estShareRow(`oh-establishment-${k}`, `${x.label} on establishment`, x)!)); itemsOrig += need; }
     else notes.push(`The study's ${unmatched.map(x => `${x.what} on the establishment investment (${dollars(x.share)} per acre)`).join(' and ')}, page ${ic!.page}, could not be matched to a cash overhead line without changing the printed cash overhead total, so ${unmatched.length > 1 ? 'they are' : 'it is'} not recalculated.`);
   }
@@ -705,6 +748,7 @@ function productionLayout(study: ParsedStudy, settings: RepriceSettings, ref: st
   return {
     studyId: study.source.id, title: study.costsPerAcre.title ?? study.source.title, layout: 'production', labor: laborRates, columnKey: productionColumnKey(study, lab?.ratio ?? null),
     columns: [{ key: 'timeHrs', label: 'Time (Hrs/A)' }, ...PROD_COLUMNS],
+    statedInsurance: slip && stated.length ? { slip, cells: stated } : null,
     rows, referencePeriod: ref, targetPeriod: target, notes, establishmentNote, priceSources, defaultSalePrice: defaultSalePrice(study, settings, target),
     summary: summarize(rows.filter(r => r.section !== 'Establishment'), totalOrig, totalRep, (totalOperating.cells.total.repriced ?? 0) + (totalCashOh.cells.total.repriced ?? 0)),
   };
@@ -847,6 +891,15 @@ function establishmentLayout(study: ParsedStudy, est: EstablishmentTable, settin
     const r = est.rows[i], mates = [...nets].filter(([j, m]) => j !== i && est.rows[j].section === r.section && m.profit !== n.profit);
     if (mates.length && (!n.clamped || mates.some(([, m]) => !m.clamped))) mirrorBlanks.set(i, r.values.map((v, k) => v == null && mates.some(([j]) => est.rows[j].values[k] != null)));
   }
+  // Property insurance rows of a study that charges a tenth of its stated rate, each with the property taxes row of its section.
+  const slip = settings.statedInsurance === false ? null : insuranceSlip(study);
+  const stated: NonNullable<RepricedTable['statedInsurance']>['cells'] = [];
+  const insuranceTax = new Map<number, number>();
+  if (slip) est.rows.forEach((r, i) => {
+    if (r.kind !== 'overheadItem' || !INSURANCE_LINE(r.label)) return;
+    const t = est.rows.findIndex(x => x.section === r.section && x.kind === 'overheadItem' && TAX_LINE(x.label));
+    if (t >= 0) insuranceTax.set(i, t);
+  });
   const netMisses = new Map<number, string[]>(), incomeMisses = new Map<number, string[]>();
   const miss = (m: Map<number, string[]>, i: number, s: string) => m.set(i, [...(m.get(i) ?? []), s]);
   let sectionDetails: RepricedRow[] = [];
@@ -865,10 +918,18 @@ function establishmentLayout(study: ParsedStudy, est: EstablishmentTable, settin
         // The yearly establishment charge in the years after the amortized year is recalculated, as in the production table.
         // It scales the printed charge by the recalculated charge over the same formula on the study's own figures, so
         // an unchanged study keeps its printed (rounded) charge.
+        // Property insurance printed at a tenth of the stated rate: each year at the stated rate, from the property taxes
+        // printed in the same year and section (insuranceSlip.ts); the printed figure stays the original.
+        const fix = slip && original != null && insuranceTax.has(i) ? atStatedRate(slip, original, est.rows[insuranceTax.get(i)!].values[k]) : null;
         if (charge && charge.studyValue > 0 && k > charge.after && original != null && original > 0 && isNoncash(row) && /establish/i.test(r.label)) {
           row.cells[c.key] = { ...plainCell(original, original * charge.value / charge.studyValue), note: charge.note, recalculated: true };
           row.sourceNote = charge.note;
           notes.add(`${r.label}: ${charge.note}`);
+        } else if (fix && original != null && Math.abs(fix.value - original) > 1e-9) {
+          const note = slipNote(slip!, original, fix.value, `${fromTaxes(slip!, fix, original)}; repriced like the row`);
+          row.cells[c.key] = { ...cellFrom(fix.value, cls, F(cls)), original, note, statedInsurance: true };
+          notes.add(`${r.label} (page ${r.page}): the study's tables charge ${slipPct(slip!.chargedPct)} percent of average value where its text states ${slipPct(slip!.statedPct)} percent (page ${slip!.page}); each year is charged at the stated rate, from the property taxes printed beside it.`);
+          stated.push({ rowId: row.id, column: c.key, printed: original, stated: fix.value });
         } else row.cells[c.key] = cellFrom(original, cls, F(cls));
         applyOverride(row, c.key, settings);
       } else if (kind === 'interest') {
@@ -961,6 +1022,7 @@ function establishmentLayout(study: ParsedStudy, est: EstablishmentTable, settin
   const totalRow = totals.get('total') ?? totals.get('cash');
   return {
     studyId: study.source.id, title: est.title, layout: 'establishment', columns: cols, rows, columnKey: establishmentColumnKey(study, est),
+    statedInsurance: slip && stated.length ? { slip, cells: stated } : null,
     referencePeriod: ref, targetPeriod: target, notes: [...notes], establishmentNote, priceSources, defaultSalePrice: defaultSalePrice(study, settings, target), yieldRow: est.yieldRow && { ...est.yieldRow, label: salePrice != null ? est.yieldRow.label.replace(/\$[\d,.]+/, `$${salePrice.toFixed(2)}`) : est.yieldRow.label }, summaryColumn: last.label,
     summary: summarize(details, totalRow?.cells[last.key]?.original ?? null, totalRow?.cells[last.key]?.repriced ?? null, totals.get('cash')?.cells[last.key]?.repriced ?? null),
   };

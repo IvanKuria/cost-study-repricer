@@ -13,7 +13,7 @@ import { CROP_PRICES } from './cropPrices';
 const load = (id: string) => JSON.parse(readFileSync(`data/studies/parsed/${id}.json`, 'utf8')) as ParsedStudy;
 const IDS = readdirSync('data/studies/parsed').filter(f => f.endsWith('.json')).map(f => f.replace(/\.json$/, '')).sort();
 const TODAY = { targetPeriod: '2026-07', interestRate: 0.0751, cropPrices: CROP_PRICES };
-const own = (s: ParsedStudy) => ({ targetPeriod: referencePeriod(s, DEFAULT_SETTINGS).period });
+const own = (s: ParsedStudy) => ({ targetPeriod: referencePeriod(s, DEFAULT_SETTINGS).period, statedInsurance: false });
 const EST = IDS.filter(id => load(id).establishment?.table);
 
 /** Studies whose printed establishment net rows disagree with their own costs and income, checked against the PDF (page,

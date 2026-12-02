@@ -65,7 +65,7 @@ describe('establishment charge coverage', () => {
       const printed = s.establishmentSummary!.annualCharge?.value;
       if (printed == null) continue;
       // The study's own month, rate and prices: every factor is 1, so the basis is the study's figure.
-      const same = { targetPeriod: referencePeriod(s, DEFAULT_SETTINGS).period };
+      const same = { targetPeriod: referencePeriod(s, DEFAULT_SETTINGS).period, statedInsurance: false };
       const prod = repriceStudy(s, { ...same, layout: 'production' }).rows.find(r => r.id === 'nc-establishment')?.cells.total;
       const est = s.establishment?.table ? recalculatedRows(repriceStudy(s, same)).flatMap(r => Object.values(r.cells).filter(c => c.recalculated)) : [];
       for (const c of [prod, ...est].filter(c => c?.recalculated)) {
@@ -108,9 +108,17 @@ describe('golden studies, repriced to July 2026 at 7.51%', () => {
     expect(r.sourceNote).toContain(`CRF(7.51%, interest rate in use, ${years} years)`);
   });
   // Year 3 accumulated net cash cost: 11,311 + 1,900 + 2,591 = 15,802 (cash overhead follows its eight lines, 463 -> 492).
-  it('almonds 2024 Sacramento Valley: $15,802 x CRF(7.51%, 22) = $1,490 in both tables', () => {
-    expect(charge('almonds-2024sacvalleyalmonds7-5-24-final-draft').cells.total.repriced).toBeCloseTo(1489.52, 0);
-    const est = repriceStudy(load('almonds-2024sacvalleyalmonds7-5-24-final-draft'), TODAY);
+  it('almonds 2024 Sacramento Valley: $15,802 x CRF(7.51%, 22) = $1,490 in both tables, with the printed insurance', () => {
+    const printed = { ...TODAY, statedInsurance: false };
+    expect(repriceStudy(load('almonds-2024sacvalleyalmonds7-5-24-final-draft'), { ...printed, layout: 'production' }).rows.find(r => r.id === 'nc-establishment')!.cells.total.repriced).toBeCloseTo(1489.52, 0);
+    const est = repriceStudy(load('almonds-2024sacvalleyalmonds7-5-24-final-draft'), printed);
     expect(est.rows.find(r => /^Establishment Costs/.test(r.label))!.cells.y4.repriced).toBeCloseTo(1489.52, 0);
+  });
+  // Property insurance at the stated 0.710 percent (insuranceSlip.ts) in years 1 to 3 adds to the accumulated cost.
+  it('almonds 2024 Sacramento Valley: insurance at the stated rate raises the basis and the charge, the same in both tables', () => {
+    const c = charge('almonds-2024sacvalleyalmonds7-5-24-final-draft').cells.total.repriced!;
+    expect(c).toBeGreaterThan(1489.52 + 30);
+    const est = repriceStudy(load('almonds-2024sacvalleyalmonds7-5-24-final-draft'), TODAY);
+    expect(est.rows.find(r => /^Establishment Costs/.test(r.label))!.cells.y4.repriced).toBeCloseTo(c, 0);
   });
 });

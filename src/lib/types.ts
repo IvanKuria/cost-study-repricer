@@ -1,5 +1,6 @@
 // Contract for the cost-study repricer. Every number shown to a lender is either printed in a UC
 // study, comes from a named price series, or was typed by the lender. Nothing is estimated otherwise.
+import type { InsuranceSlip } from './insuranceSlip';
 
 /** The eleven cost categories of the Budgets data.xlsx workbook. */
 export type Category =
@@ -58,6 +59,9 @@ export interface RepriceSettings {
   mapping: CategoryMapping[];
   /** USDA crop prices that replace the study's sale prices when newer. Absent: every return keeps the study price. */
   cropPrices?: CropPrice[];
+  /** Property insurance at the rate the study states where its tables charge a tenth of it (insuranceSlip.ts). Default
+   *  true; false keeps every printed figure, to check that a table reproduces the study. */
+  statedInsurance?: boolean;
 }
 
 /** One cell of a UC table: the study's value and how it was repriced. */
@@ -77,6 +81,7 @@ export interface RepricedCell {
   fallback?: boolean;             // no specific index matched the row's label, so the CPI fallback priced it
   hoursScale?: number;            // fuel, lube & repairs of a row whose machine time was edited: lender hours / study hours, so repriced = original x factor x hoursScale
   recalculated?: boolean;         // computed from other repriced figures (establishment capital recovery, insurance, taxes), not indexed; `note` shows the working
+  statedInsurance?: boolean;      // property insurance put at the study's stated rate: `original` is the printed tenth (insuranceSlip.ts), `note` says so
 }
 
 /** One row of the study's table, in the study's own column layout. */
@@ -169,6 +174,9 @@ export interface RepricedTable {
   priceSources?: { series: CropPrice; year: string; value: number }[];
   /** The sale price before any lender edit (USDA when one applies, else the study's), for the establishment price field. */
   defaultSalePrice?: { price: number; published: PublishedPrice | null } | null;
+  /** Property insurance charged at the study's stated rate where it prints a tenth of it: the slip and each corrected amount
+   *  (row, column, printed, at the stated rate). Absent when the study shows no slip or the setting is off. */
+  statedInsurance?: { slip: InsuranceSlip; cells: { rowId: string; column: string; printed: number; stated: number }[] } | null;
   establishmentNote?: string | null; // establishment status in plain words: its source, or that the study prints none
   yieldRow?: { label: string; values: (number | null)[] } | null;
   summaryColumn?: string;

@@ -290,12 +290,12 @@ describe('recalculated yearly establishment charge', () => {
     investmentCharges: { insurance: 252 / 20, taxes: 2841 / 20, acres: 20, insuranceRatePct: null, taxRatePct: null, page: 23, quote: 'Establishment Costs 568,180 30 0 39,094 252 2,841 0 42,186' },
   };
   const tier1 = (extra: object = {}): ParsedStudy => ({ ...avocado, establishmentSummary: { ...avocado.establishmentSummary!, ...contract, ...extra } });
-  const prod = { layout: 'production' as const };
+  const prod = { layout: 'production' as const, statedInsurance: false };
   const study$ = { ...prod, targetPeriod: '2020-06' };
   const row = (t: ReturnType<typeof repriceStudy>, id: string) => t.rows.find(r => r.id === id)!;
   const crf = (i: number, n: number) => i * (1 + i) ** n / ((1 + i) ** n - 1);
   const basisOf = (s: ParsedStudy, settings = {}) => {
-    const est = repriceStudy(s, { ...settings, layout: 'establishment' });
+    const est = repriceStudy(s, { statedInsurance: false, ...settings, layout: 'establishment' });
     return est.rows.find(r => r.label === 'ACCUMULATED NET CASH COSTS/ACRE')!.cells.y3;
   };
   const lineId = (t: ReturnType<typeof repriceStudy>, label: string) => t.rows.find(r => r.label === label)!.id;

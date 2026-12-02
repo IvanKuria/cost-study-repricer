@@ -21,7 +21,8 @@ type State = 'reproduces' | 'mismatch' | 'no printed totals' | 'printed total on
 function stateOf(s: ParsedStudy): { state: State; detail: string } {
   const c = s.costsPerAcre;
   if (!c.totalCost && !c.operatingTotal) return { state: 'no printed totals', detail: '' };
-  const t = repriceStudy(s, { targetPeriod: referencePeriod(s, DEFAULT_SETTINGS).period, layout: 'production' });
+  // Every printed figure kept, property insurance included: its stated-rate correction is tested on its own.
+  const t = repriceStudy(s, { targetPeriod: referencePeriod(s, DEFAULT_SETTINGS).period, layout: 'production', statedInsurance: false });
   const bad: string[] = [];
   const op = cell(t, 'total-operating'), tot = cell(t, 'total');
   if (c.operatingTotal && !(op?.repriced != null && close(op.repriced, c.operatingTotal.value))) bad.push(`operating ${Math.round(op?.repriced ?? NaN)} vs ${c.operatingTotal.value}`);

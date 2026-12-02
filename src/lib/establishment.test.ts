@@ -9,7 +9,8 @@ import type { RepricedTable } from './types';
 const load = (id: string) => JSON.parse(readFileSync(`data/studies/parsed/${id}.json`, 'utf8')) as ParsedStudy;
 const almond = load('almonds-2024-almondssjvsouth-final-draft-8-3-25');
 const cell = (table: RepricedTable, label: string, col = 'y1') => table.rows.find(r => r.label === label)!.cells[col];
-const samePeriod = { targetPeriod: '2024-06' };
+// The study's own month with every printed figure kept, property insurance included (insuranceSlip.ts; tested on its own).
+const samePeriod = { targetPeriod: '2024-06', statedInsurance: false };
 /** A net or income row the table notes as disagreeing with the study's own costs and income: it shows the computed figure
  *  (see summary.test.ts), so it is the one row allowed to differ from print at unchanged prices. */
 const studyError = (t: RepricedTable, r: RepricedTable['rows'][number]) => (r.kind === 'net' || r.kind === 'returns') && (t.notes ?? []).some(n => n.startsWith(`${r.label} (page ${r.page}):`) && /the printed figure is not|prints another income/.test(n));
@@ -43,7 +44,7 @@ describe('real establishment tables', () => {
     ['grapes-wine-2021-grapewinelodi-22522', '2021-06'],
     ['walnuts-23walnutssacval-final-3-26-24', '2023-06'],
   ])('preserves every printed value at unchanged prices and interest: %s', (id, period) => {
-    const t = repriceStudy(load(id), { targetPeriod: period });
+    const t = repriceStudy(load(id), { targetPeriod: period, statedInsurance: false });
     for (const row of t.rows.filter(r => !studyError(t, r))) for (const c of Object.values(row.cells)) {
       if (c.original === null) expect(c.repriced, row.label).toBeNull();
       else expect(c.repriced, row.label).toBeCloseTo(c.original, 7);
@@ -133,8 +134,8 @@ describe('real establishment tables', () => {
 
   it('keeps orange income out of overhead and carries income changes into accumulated cash costs', () => {
     const s = load('oranges-2021orangessjvsouth');
-    const base = repriceStudy(s, { targetPeriod: '2021-06' });
-    const t = repriceStudy(s, { targetPeriod: '2021-06', overrides: { 'income:y5': 5343 } });
+    const base = repriceStudy(s, { targetPeriod: '2021-06', statedInsurance: false });
+    const t = repriceStudy(s, { targetPeriod: '2021-06', statedInsurance: false, overrides: { 'income:y5': 5343 } });
     expect(t.rows.filter(r => r.kind === 'returns')).toHaveLength(2);
     expect(cell(t, 'TOTAL CASH COSTS', 'y5').repriced).toBe(4290);
     expect(cell(t, 'TOTAL ACCUMULATED NET CASH COSTS', 'y5').repriced).toBe(cell(base, 'TOTAL ACCUMULATED NET CASH COSTS', 'y5').repriced! - 1000);
@@ -146,7 +147,7 @@ describe('real establishment tables', () => {
       if (!s.establishment?.table) continue;
       const t = repriceStudy(s, { targetPeriod: '2026-07', interestRate: 0.0751 });
       expect(t.rows.length, file).toBe(s.establishment.table.rows.length);
-      const unchanged = repriceStudy(s, { targetPeriod: `${s.source.year}-06` });
+      const unchanged = repriceStudy(s, { targetPeriod: `${s.source.year}-06`, statedInsurance: false });
       // Net rows are income less cost from the study's rounded figures, so they may differ from print by its rounding.
       for (const row of unchanged.rows.filter(r => !studyError(unchanged, r))) for (const c of Object.values(row.cells)) {
         if (row.kind === 'net') expect(Math.abs((c.repriced ?? 0) - (c.original ?? 0)), `${file}: ${row.label}`).toBeLessThanOrEqual(2);
