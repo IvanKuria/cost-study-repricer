@@ -5,6 +5,11 @@ import { DEFAULT_MAPPING, REPAIRS_SERIES_ID, SEEDS_SERIES_ID } from '../data/map
 import { SERIES, latestPeriod, periodKey, ratio, seriesById } from './series';
 import { crf } from './crf';
 import { publishedNote, publishedPrice, unitWord, type PriceLookup } from './cropPrices';
+import postHarvestCreditJson from './postHarvestCredit.json';
+
+/** Studies whose text says post-harvest operations are discounted back to the last harvest month with a negative interest charge,
+ *  with the page and sentence (scripts/postHarvestCredit.py reads the study PDFs). */
+export const POST_HARVEST_CREDIT: Record<string, { page: number; quote: string }> = postHarvestCreditJson;
 
 export const DEFAULT_SETTINGS: RepriceSettings = { targetPeriod: '', referenceMonth: 6, interestRate: null, capitalRecoveryRate: null, overrides: {}, mapping: DEFAULT_MAPPING };
 
@@ -297,7 +302,10 @@ const PROD_COLUMNS = [
   { key: 'custom', label: 'Custom/Rent' }, { key: 'total', label: 'Total Cost' },
 ];
 
-/** Interest on operating capital, the study's way: each month's cumulative cash operating cost carries the monthly rate through the last harvest month. */
+/** Interest on operating capital, the study's way: each month's cumulative cash operating cost carries the monthly rate through the last harvest month.
+ *  Studies that say so (POST_HARVEST_CREDIT, with their page) then discount post-harvest operations back to the last harvest month with a negative
+ *  charge: each month after harvest takes off the monthly rate x the operating cost still to come that year (almonds 2024 p.10 and its monthly table
+ *  p.21: 79 through August, then -6 -5 -4 -1, printed 63). */
 export function operatingInterest(study: ParsedStudy, operatingExInterest: number, yearlyRate: number): { value: number; note: string } | null {
   const m = study.monthly;
   const weights = m?.operatingPerAcre ?? m?.cashCostsPerAcre;
@@ -306,9 +314,15 @@ export function operatingInterest(study: ParsedStudy, operatingExInterest: numbe
   if (total <= 0) return null;
   const lastHarvest = m.harvestMonths.lastIndexOf(true);
   const end = lastHarvest >= 0 ? lastHarvest : 11;
+  const month = (i: number) => operatingExInterest * Math.max(0, weights[i]) / total;
   let cum = 0, interest = 0;
-  for (let i = 0; i <= end; i++) { cum += operatingExInterest * Math.max(0, weights[i]) / total; interest += cum * yearlyRate / 12; }
-  return { value: interest, note: `Recomputed monthly on repriced operating costs through ${['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][end]} at ${(yearlyRate * 100).toFixed(2)} percent a year, following the study's monthly table (page ${m.page}).` };
+  for (let i = 0; i <= end; i++) { cum += month(i); interest += cum * yearlyRate / 12; }
+  const stated = POST_HARVEST_CREDIT[study.source.id];
+  let credit = 0;
+  if (stated) for (let i = end + 1; i < 12; i++) { let rest = 0; for (let j = i; j < 12; j++) rest += month(j); credit += rest * yearlyRate / 12; }
+  const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const creditNote = credit > 0 ? ` Post-harvest operations are discounted back to ${MONTHS[end]} with a negative interest charge of ${credit.toFixed(2)}, as the study states (page ${stated!.page}).` : '';
+  return { value: interest - credit, note: `Recomputed monthly on repriced operating costs through ${MONTHS[end]} at ${(yearlyRate * 100).toFixed(2)} percent a year, following the study's monthly table (page ${m.page}).${creditNote}` };
 }
 
 export function repriceStudy(study: ParsedStudy, settingsIn: Partial<RepriceSettings> = {}, series: Series[] = SERIES): RepricedTable {
